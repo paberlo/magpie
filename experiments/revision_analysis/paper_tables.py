@@ -36,9 +36,9 @@ RQ4_PAIRS = r'\footnotesize\setlength{\tabcolsep}{3pt}'
 # row order of the submitted tables, and column order of its ranking tables
 SOFTWARE = ['minisat_hack', 'sat4j', 'weka', 'pngOptim']
 RANK_SOFTWARE = ['minisat_hack', 'pngOptim', 'sat4j', 'weka']
-SW_NAMES = {'minisat_hack': 'MiniSAT-hack', 'sat4j': 'Sat4J', 'weka': 'Weka', 'pngOptim': 'OptimPNG'}
+SW_NAMES = {'minisat_hack': 'MiniSAT-hack', 'sat4j': 'Sat4J', 'weka': 'Weka', 'pngOptim': 'OptiPNG'}
 BUDGETS = [100, 250, 500, 750, 1000]
-# OptimPNG changes are a fraction of a percentage point: one more decimal
+# OptiPNG changes are a fraction of a percentage point: one more decimal
 DIGITS = {'pngOptim': 2}
 # the wide tables must fit the text width of the journal template (sn-jnl)
 SMALL = r'\footnotesize\setlength{\tabcolsep}{4pt}'
@@ -50,7 +50,7 @@ STYLE = {'FI': ('#2a78d6', 'o', '-'), 'GP': ('#eb6834', 's', '--'),
          'RS': ('#1baf7a', '^', ':'), 'UMDA': ('#eda100', 'D', '-.')}
 # RQ4: UMDA4GI keeps its colour; the LLM groups take slots 1, 2, 3 and 5 (palette validated with
 # the skill's script: CVD and normal-vision separation pass; the contrast warning is covered by
-# markers, line styles and the tables with the same values in Online Resource 1)
+# markers, line styles and the tables with the same values in Appendix A of the paper)
 RQ4_STYLE = {'UMDA': STYLE['UMDA'], 'UMDA-llama8b': ('#2a78d6', 'o', '-'), 'UMDA-qwen7b': ('#eb6834', 's', '--'),
              'LLM-llama8b': ('#1baf7a', '^', ':'), 'LLM-qwen7b': ('#e87ba4', 'v', (0, (5, 1, 1, 1)))}
 # the confidence intervals are drawn in this tint of the series colour (the look of alpha = CI_TINT
@@ -399,7 +399,7 @@ def main():
                   r'over the four algorithms at that budget (bold: $p<0.05$).'),
         ranking_table(pd.read_csv(a / 'rq1_improvement_ranking.csv'), 'tab:rq1ranking',
                       r'Global ranking of algorithms by validation improvement (1 = best per software): '
-                      r'medians of Table~S1 of Online Resource~1 averaged across the 5 budgets. Ties broken by worst '
+                      r'medians of Table~\ref{tab:rq1raw} averaged across the 5 budgets. Ties broken by worst '
                       r'individual rank, then by number of software systems where the algorithm ranks in the top 2.'),
         *search_time_tables(cells),
         raw_table(cells, friedman, 'gap', 'tab:rq2raw',
@@ -410,7 +410,7 @@ def main():
                   r'(bold: $p<0.05$).'),
         ranking_table(pd.read_csv(a / 'rq2_gap_ranking.csv'), 'tab:rq2ranking',
                       r'Global ranking of algorithms by generalisation gap (1 = generalises best per software): '
-                      r'medians of Table~S2 of Online Resource~1 averaged across the 5 budgets. Ties broken by worst '
+                      r'medians of Table~\ref{tab:rq2raw} averaged across the 5 budgets. Ties broken by worst '
                       r'individual rank, then by number of software systems where the algorithm ranks in the top 2.'),
         pairwise_table(pairwise, wide=True),
         *rq3_tables(pd.read_csv(a / 'rq3_correlations.csv')),
@@ -425,20 +425,22 @@ def main():
                        [('ABL-FI-2', 'UMDA'), ('ABL-GP-2', 'UMDA')], 'tab:lengthcontrolled',
                        r'UMDA4GI against First-Improvement and GP limited to two edits per patch, at 1000 '
                        r'evaluations. $^\dagger$: significant difference (Wilcoxon signed-rank test paired by fold '
-                       r'and seed, Holm' "'" r's correction over the 16 comparisons of this table).'),
+                       r'and seed, Holm' "'" r's correction over the 16 comparisons of improvement and gap in '
+                       r'this table; patch length is not tested).'),
     ]
     tables += [
         r'\begin{figure}[htbp]' '\n' r'\centering' '\n'
         r'\includegraphics[width=\textwidth]{figures/RQ1_convergence.pdf}' '\n'
         r'\caption{Median validation improvement vs.\ evaluation budget, per software, with bootstrap 95\% '
-        r'confidence intervals (Table~S1 of Online Resource~1). Negative values are improvements: the lower the point, '
+        r'confidence intervals (Table~\ref{tab:rq1raw}). Negative values are improvements: the lower the point, '
         r'the larger the improvement. Points are shifted slightly along the x-axis so that the intervals do not '
         r'overlap.}\label{fig:rq1trend}' '\n' r'\end{figure}',
         r'\begin{figure}[htbp]' '\n' r'\centering' '\n'
         r'\includegraphics[width=\textwidth]{figures/RQ2_generalisation.pdf}' '\n'
         r'\caption{Median generalisation gap (validation $-$ training change of each run, percentage points) vs.\ '
-        r'evaluation budget, per software, with bootstrap 95\% confidence intervals (Table~S2 of Online Resource~1). '
-        r'The lower the point, the better the patches generalise.}\label{fig:rq2overfitting}' '\n' r'\end{figure}',
+        r'evaluation budget, per software, with bootstrap 95\% confidence intervals (Table~\ref{tab:rq2raw}). '
+        r'The lower the point, the better the patches generalise. Points are shifted slightly along the x-axis so that the intervals do not overlap.}'
+        r'\label{fig:rq2overfitting}' '\n' r'\end{figure}',
     ]
     header = ('% Generated by experiments/revision_analysis/paper_tables.py from '
               f'{a.as_posix()} -- do not edit by hand.\n')
@@ -462,7 +464,7 @@ def rq4_tables(a, cells, out, header):
                   r'that budget (bold: $p<0.05$).', groups=RQ4, size=RQ4_SMALL),
         ranking_table(pd.read_csv(a / 'rq4_improvement_ranking.csv'), 'tab:rq4validateranking',
                       r'Global ranking of groups by validation improvement (1 = best per software): medians of '
-                      r'Table~S5 of Online Resource~1 averaged across the 5 budgets. ' + ties, groups=RQ4),
+                      r'Table~\ref{tab:rq4validate} averaged across the 5 budgets. ' + ties, groups=RQ4),
         raw_table(cells, friedman, 'gap', 'tab:rq4gap',
                   r'Median generalisation gap (validation $-$ training change of each run, percentage points; '
                   r'negative = generalises better than it trains) of the 15 runs per software, group and evaluation '
@@ -471,7 +473,7 @@ def rq4_tables(a, cells, out, header):
                   groups=RQ4, size=RQ4_SMALL),
         ranking_table(pd.read_csv(a / 'rq4_gap_ranking.csv'), 'tab:rq4gapranking',
                       r'Global ranking of groups by generalisation gap (1 = generalises best per software): medians '
-                      r'of Table~S6 of Online Resource~1 averaged across the 5 budgets. ' + ties, groups=RQ4),
+                      r'of Table~\ref{tab:rq4gap} averaged across the 5 budgets. ' + ties, groups=RQ4),
         pairwise_table(pairwise[pairwise.metric.isin(['improvement', 'gap'])], 'tab:rq4pairwise', 'group', size=RQ4_PAIRS),
         trainval_table(cells, pairwise),
         fallback_table(pd.read_csv(a / 'rq4_llm_fallback.csv')),
@@ -479,7 +481,8 @@ def rq4_tables(a, cells, out, header):
         r'\includegraphics[width=\textwidth]{figures/RQ4_generalisation.pdf}' '\n'
         r'\caption{Median generalisation gap (validation $-$ training change of each run, percentage points) vs.\ '
         r'evaluation budget of UMDA4GI and the four LLM groups, per software, with bootstrap 95\% confidence '
-        r'intervals (Table~S6 of Online Resource~1). The lower the point, the better the patches generalise.}'
+        r'intervals (Table~\ref{tab:rq4gap}). The lower the point, the better the patches generalise. '
+        r'Points are shifted slightly along the x-axis so that the intervals do not overlap.}'
         r'\label{fig:rq4generalisation}' '\n' r'\end{figure}',
     ]
     (out / 'tables_rq4.tex').write_text(header + '\n\n'.join(tables) + '\n')
