@@ -19,6 +19,7 @@ import pathlib
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
+import matplotlib.colors
 import pandas as pd
 
 BASE = ['FI', 'GP', 'RS', 'UMDA']
@@ -35,9 +36,9 @@ RQ4_PAIRS = r'\footnotesize\setlength{\tabcolsep}{3pt}'
 # row order of the submitted tables, and column order of its ranking tables
 SOFTWARE = ['minisat_hack', 'sat4j', 'weka', 'pngOptim']
 RANK_SOFTWARE = ['minisat_hack', 'pngOptim', 'sat4j', 'weka']
-SW_NAMES = {'minisat_hack': 'MiniSAT-hack', 'sat4j': 'Sat4J', 'weka': 'Weka', 'pngOptim': 'OptimPNG'}
+SW_NAMES = {'minisat_hack': 'MiniSAT-hack', 'sat4j': 'Sat4J', 'weka': 'Weka', 'pngOptim': 'OptiPNG'}
 BUDGETS = [100, 250, 500, 750, 1000]
-# OptimPNG changes are a fraction of a percentage point: one more decimal
+# OptiPNG changes are a fraction of a percentage point: one more decimal
 DIGITS = {'pngOptim': 2}
 # the wide tables must fit the text width of the journal template (sn-jnl)
 SMALL = r'\footnotesize\setlength{\tabcolsep}{4pt}'
@@ -49,9 +50,17 @@ STYLE = {'FI': ('#2a78d6', 'o', '-'), 'GP': ('#eb6834', 's', '--'),
          'RS': ('#1baf7a', '^', ':'), 'UMDA': ('#eda100', 'D', '-.')}
 # RQ4: UMDA4GI keeps its colour; the LLM groups take slots 1, 2, 3 and 5 (palette validated with
 # the skill's script: CVD and normal-vision separation pass; the contrast warning is covered by
-# markers, line styles and the tables with the same values)
+# markers, line styles and the tables with the same values in Appendix A of the paper)
 RQ4_STYLE = {'UMDA': STYLE['UMDA'], 'UMDA-llama8b': ('#2a78d6', 'o', '-'), 'UMDA-qwen7b': ('#eb6834', 's', '--'),
              'LLM-llama8b': ('#1baf7a', '^', ':'), 'LLM-qwen7b': ('#e87ba4', 'v', (0, (5, 1, 1, 1)))}
+# the confidence intervals are drawn in this tint of the series colour (the look of alpha = CI_TINT
+# on a white background, without transparency, which EPS does not support), so that the medians
+# stand out
+CI_TINT = 0.4
+
+
+def tint(colour, amount=CI_TINT):
+    return tuple(amount * c + (1 - amount) for c in matplotlib.colors.to_rgb(colour))
 
 
 def num(x, digits=1):
@@ -116,18 +125,23 @@ def ranked(table, cols, ascending=True):
     return t.sort_values(['rank_sum', 'worst', 'top2'], ascending=[True, True, False])
 
 
+# Narrow tables (rankings, search time) use widecaptiontable, an environment defined in the
+# preamble of the paper that sets the caption to the width of the text instead of the table.
+WIDE_CAPTION = 'widecaptiontable'
+
+
 def ranking_table(rank_csv, label, caption, groups=BASE):
     r = rank_csv[rank_csv.group.isin(groups)]
     cols = [f'{sw}_rank' for sw in RANK_SOFTWARE]
     r = ranked(r, cols)
-    lines = [r'\begin{table}[htbp]', r'\centering', rf'\caption{{{caption}}}\label{{{label}}}',
+    lines = [rf'\begin{{{WIDE_CAPTION}}}[htbp]', rf'\caption{{{caption}}}\label{{{label}}}',
              r'\begin{tabular}{lcccc|c}', r'\toprule',
              f'{"Algorithm" if groups == BASE else "Group"} & '
              + ' & '.join(SW_NAMES[sw] for sw in RANK_SOFTWARE) + r' & Sum \\', r'\midrule']
     for row in r.itertuples():
         lines.append(f'{NAMES[row.group]} & '
                      + ' & '.join(f'{int(getattr(row, c))}' for c in cols) + f' & {int(row.rank_sum)} \\\\')
-    lines += [r'\bottomrule', r'\end{tabular}', r'\end{table}']
+    lines += [r'\bottomrule', r'\end{tabular}', rf'\end{{{WIDE_CAPTION}}}']
     return '\n'.join(lines)
 
 
@@ -137,14 +151,14 @@ def search_time_tables(cells):
     c = cells[cells.group.isin(BASE)]
     t = c.groupby(['group', 'software'])['search_minutes_median'].mean().unstack('software')
     ranks = t.rank(axis=0, method='min')
-    lines = [r'\begin{table}[htbp]', r'\centering',
+    lines = [rf'\begin{{{WIDE_CAPTION}}}[htbp]',
              r'\caption{Search time (minutes) per algorithm and software: median of the 15 runs at each '
              r'evaluation budget, averaged across the 5 budgets.}\label{tab:rq1searchtime}',
              r'\begin{tabular}{lrrrr}', r'\toprule',
              'Algorithm & ' + ' & '.join(SW_NAMES[sw] for sw in RANK_SOFTWARE) + r' \\', r'\midrule']
     for g in BASE:
         lines.append(f'{NAMES[g]} & ' + ' & '.join(num(t.loc[g, sw], 1) for sw in RANK_SOFTWARE) + r' \\')
-    lines += [r'\bottomrule', r'\end{tabular}', r'\end{table}']
+    lines += [r'\bottomrule', r'\end{tabular}', rf'\end{{{WIDE_CAPTION}}}']
     r = ranks[RANK_SOFTWARE].add_suffix('_rank')
     r['rank_sum'] = r.sum(axis=1)
     r = r.reset_index()
@@ -153,28 +167,54 @@ def search_time_tables(cells):
     return '\n'.join(lines), rank_lines
 
 
-def pairwise_table(pairwise, label='tab:pairwise', what='algorithm', size=SMALL):
+LONG_METRIC = {'improvement': 'validation improvement', 'gap': 'generalisation gap', 'train': 'training change'}
+
+
+def pairwise_table(pairwise, label='tab:pairwise', what='algorithm', size=SMALL, wide=False):
     """Pairwise comparisons significant after Holm's correction within each (software,
-    budget, metric)."""
+    budget, metric). When they all concern one metric, it is named in the caption instead of
+    filling a column. wide: caption as wide as the text (widecaptiontable, only in the paper)."""
     s = pairwise[pairwise.p_holm < 0.05].sort_values(['metric', 'software', 'budget'],
                                                       key=lambda col: col.map({sw: i for i, sw in enumerate(SOFTWARE)})
                                                       if col.name == 'software' else col)
     overall = sum(p < 0.05 for p in holm(list(pairwise.p)))
     remain = 'none remains' if overall == 0 else f'{overall} remain{"s" if overall == 1 else ""}'
-    lines = [r'\begin{table}[htbp]', r'\centering', size,
-             r'\caption{Pairwise comparisons that are significant after Holm' "'" r's correction within each '
-             r'software, budget and metric (Wilcoxon signed-rank test, 15 runs paired by fold and seed). '
-             rf'$\hat{{A}}_{{12}}$ is the probability that a run of the first {what} gives a lower (better) value '
-             rf'than a run of the second. Out of {len(pairwise)} comparisons, {remain} significant with '
-             r'Holm' "'" rf's correction over all of them.}}\label{{{label}}}',
-             r'\begin{tabular}{llrllrrr}', r'\toprule',
-             r'Metric & Software & Budget & \multicolumn{2}{c}{Comparison} & Medians & $\hat{A}_{12}$ & $p_{Holm}$ \\',
+    tested = list(dict.fromkeys(pairwise.metric))
+    found = list(dict.fromkeys(s.metric))
+    single = len(found) == 1
+    if single:
+        rest = [m for m in tested if m != found[0]]
+        intro = (f'Pairwise comparisons of {LONG_METRIC[found[0]]} that are significant after Holm' "'"
+                 r's correction within each software, budget and metric (Wilcoxon signed-rank test, 15 runs '
+                 r'paired by fold and seed)'
+                 + (f'; no comparison of {" or ".join(LONG_METRIC[m] for m in rest)} is significant. ' if rest else '. '))
+        of_all = ' of both metrics' if len(tested) == 2 else ''
+    else:
+        intro = (r'Pairwise comparisons that are significant after Holm' "'" r's correction within each '
+                 r'software, budget and metric (Wilcoxon signed-rank test, 15 runs paired by fold and seed). ')
+        of_all = ''
+    # a gap of exactly zero is that of a run that returned the original program (no improving patch)
+    zeros = s[(s.median_a == 0) | (s.median_b == 0)]
+    zero_note = ''
+    if single and found[0] == 'gap' and len(zeros):
+        zero_note = (f' A median of {num(0.0, DIGITS.get(zeros.iloc[0].software, 1))} is that of a run that '
+                     'found no improving patch, whose gap is 0 by definition.')
+    metric_col = '' if single else 'Metric & '
+    env = WIDE_CAPTION if wide else 'table'
+    lines = [rf'\begin{{{env}}}[htbp]', r'\centering', size,
+             r'\caption{' + intro
+             + rf'$\hat{{A}}_{{12}}$ is the probability that a run of the first {what} gives a lower (better) value '
+             rf'than a run of the second. Out of {len(pairwise)} comparisons{of_all}, {remain} significant with '
+             r'Holm' "'" rf's correction over all of them.{zero_note}}}\label{{{label}}}',
+             r'\begin{tabular}{' + ('' if single else 'l') + r'lrllrrr}', r'\toprule',
+             metric_col + r'Software & Budget & \multicolumn{2}{c}{Comparison} & Medians & $\hat{A}_{12}$ & $p_{Holm}$ \\',
              r'\midrule']
     for row in s.itertuples():
-        lines.append(f'{SHORT_METRIC[row.metric]} & {SW_NAMES[row.software]} & {row.budget} & '
+        lines.append(('' if single else f'{SHORT_METRIC[row.metric]} & ')
+                     + f'{SW_NAMES[row.software]} & {row.budget} & '
                      f'{NAMES[row.group_a]} & vs {NAMES[row.group_b]} & '
                      f'{num(row.median_a, DIGITS.get(row.software, 1))} vs {num(row.median_b, DIGITS.get(row.software, 1))} & {row.a12_a_better:.2f} & {pval(row.p_holm)} \\\\')
-    lines += [r'\bottomrule', r'\end{tabular}', r'\end{table}']
+    lines += [r'\bottomrule', r'\end{tabular}', rf'\end{{{env}}}']
     return '\n'.join(lines)
 
 
@@ -257,7 +297,7 @@ def trainval_table(cells, pairwise):
         t = p[(p.software == sw) & (p.metric == metric) & p.group_a.isin(['UMDA', g]) & p.group_b.isin(['UMDA', g])]
         return g != 'UMDA' and len(t) and t.iloc[0].p_holm < 0.05
 
-    lines = [r'\begin{table}[htbp]', r'\centering', SMALL,
+    lines = [rf'\begin{{{WIDE_CAPTION}}}[htbp]', SMALL,
              r'\caption{Training and validation at 1000 evaluations: median change in CPU cycles on the training '
              r'inputs and on the validation inputs (\%, negative = improvement) and median generalisation gap '
              r'(percentage points) of the 15 runs. $^\dagger$: significantly different from UMDA4GI (Wilcoxon '
@@ -276,21 +316,21 @@ def trainval_table(cells, pairwise):
                     for col, metric in [('train_median', 'train'), ('improvement_median', 'improvement'),
                                         ('gap_median', 'gap')]]
             lines.append(f'{first} & {NAMES[g]} & ' + ' & '.join(vals) + r' \\')
-    lines += [r'\bottomrule', r'\end{tabular}', r'\end{table}']
+    lines += [r'\bottomrule', r'\end{tabular}', rf'\end{{{WIDE_CAPTION}}}']
     return '\n'.join(lines)
 
 
 def fallback_table(fallback):
     """Reviewer 2, comment 3: what happened to the patches asked to the LLM, per group and software."""
     pct = lambda x: f'{100 * x:.1f}'
-    lines = [r'\begin{table}[htbp]', r'\centering', SMALL,
-             r'\caption{Patches asked to the LLM that could not be used as given, per configuration and software '
-             r'(\% of the patches asked in the 15 runs). \emph{Malformed}: could not be parsed or applied; '
-             r'\emph{missing}: the LLM returned fewer than asked; both are replaced by a random one-edit patch '
-             r'(\emph{random fallback}). \emph{Duplicate}: well-formed but already in the population, or empty, '
-             r'and also replaced by a random patch. \emph{Not used} adds up the three.}\label{tab:rq4fallback}',
+    lines = [rf'\begin{{{WIDE_CAPTION}}}[htbp]', SMALL,
+             r'\caption{Patches requested from the LLM that were replaced by a random one-edit patch, per '
+             r'configuration and software (\% of the patches requested in the 15 runs). \emph{Malformed}: could '
+             r'not be parsed or applied; \emph{missing}: the LLM returned fewer than requested; \emph{unusable}: '
+             r'malformed or missing; \emph{duplicate}: well-formed but already in the population, or empty; '
+             r'\emph{replaced}: unusable or duplicate.}\label{tab:rq4fallback}',
              r'\begin{tabular}{llrrrrr}', r'\toprule',
-             r'Configuration & Software & Malformed & Missing & Random fallback & Duplicate & Not used \\',
+             r'Configuration & Software & Malformed & Missing & Unusable & Duplicate & Replaced \\',
              r'\midrule']
     order = ['UMDA-llama8b', 'UMDA-qwen7b', 'LLM-llama8b', 'LLM-qwen7b']
     for i, g in enumerate(order):
@@ -301,7 +341,7 @@ def fallback_table(fallback):
             first = rf'\multirow{{{len(SOFTWARE)}}}{{*}}{{{NAMES[g]}}}' if j == 0 else ''
             lines.append(f'{first} & {SW_NAMES[sw]} & {pct(r.malformed_rate)} & {pct(r.missing_rate)} & '
                          f'{pct(r.fallback_rate)} & {pct(r.duplicate_rate)} & {pct(r.not_used_rate)} \\\\')
-    lines += [r'\bottomrule', r'\end{tabular}', r'\end{table}']
+    lines += [r'\bottomrule', r'\end{tabular}', rf'\end{{{WIDE_CAPTION}}}']
     return '\n'.join(lines)
 
 
@@ -320,7 +360,7 @@ def figure(cells, metric, ylabel, path, groups=BASE, style=STYLE):
             med = c[f'{metric}_median']
             ax.errorbar(x, med, yerr=[med - c[f'{metric}_ci_low'], c[f'{metric}_ci_high'] - med],
                         color=colour, marker=marker, markersize=4.5, linestyle=ls, linewidth=1.5,
-                        elinewidth=0.8, capsize=2, label=NAMES[g])
+                        elinewidth=0.8, capsize=2, ecolor=tint(colour), label=NAMES[g])
         ax.set_title(SW_NAMES[sw], fontsize=10)
         ax.set_xticks(BUDGETS)
         ax.tick_params(labelsize=8)
@@ -372,7 +412,7 @@ def main():
                       r'Global ranking of algorithms by generalisation gap (1 = generalises best per software): '
                       r'medians of Table~\ref{tab:rq2raw} averaged across the 5 budgets. Ties broken by worst '
                       r'individual rank, then by number of software systems where the algorithm ranks in the top 2.'),
-        pairwise_table(pairwise),
+        pairwise_table(pairwise, wide=True),
         *rq3_tables(pd.read_csv(a / 'rq3_correlations.csv')),
         ablation_table(pd.read_csv(a / 'ablations.csv'), cells,
                        [('UMDA', 'ABL-UMDA-imp'), ('UMDA', 'ABL-UMDA-k1'), ('UMDA', 'ABL-UMDA-k3'),
@@ -385,7 +425,8 @@ def main():
                        [('ABL-FI-2', 'UMDA'), ('ABL-GP-2', 'UMDA')], 'tab:lengthcontrolled',
                        r'UMDA4GI against First-Improvement and GP limited to two edits per patch, at 1000 '
                        r'evaluations. $^\dagger$: significant difference (Wilcoxon signed-rank test paired by fold '
-                       r'and seed, Holm' "'" r's correction over the 16 comparisons of this table).'),
+                       r'and seed, Holm' "'" r's correction over the 16 comparisons of improvement and gap in '
+                       r'this table; patch length is not tested).'),
     ]
     tables += [
         r'\begin{figure}[htbp]' '\n' r'\centering' '\n'
@@ -398,7 +439,8 @@ def main():
         r'\includegraphics[width=\textwidth]{figures/RQ2_generalisation.pdf}' '\n'
         r'\caption{Median generalisation gap (validation $-$ training change of each run, percentage points) vs.\ '
         r'evaluation budget, per software, with bootstrap 95\% confidence intervals (Table~\ref{tab:rq2raw}). '
-        r'The lower the point, the better the patches generalise.}\label{fig:rq2overfitting}' '\n' r'\end{figure}',
+        r'The lower the point, the better the patches generalise. Points are shifted slightly along the x-axis so that the intervals do not overlap.}'
+        r'\label{fig:rq2overfitting}' '\n' r'\end{figure}',
     ]
     header = ('% Generated by experiments/revision_analysis/paper_tables.py from '
               f'{a.as_posix()} -- do not edit by hand.\n')
@@ -422,7 +464,7 @@ def rq4_tables(a, cells, out, header):
                   r'that budget (bold: $p<0.05$).', groups=RQ4, size=RQ4_SMALL),
         ranking_table(pd.read_csv(a / 'rq4_improvement_ranking.csv'), 'tab:rq4validateranking',
                       r'Global ranking of groups by validation improvement (1 = best per software): medians of '
-                      r'Table~S2 of Online Resource~1 averaged across the 5 budgets. ' + ties, groups=RQ4),
+                      r'Table~\ref{tab:rq4validate} averaged across the 5 budgets. ' + ties, groups=RQ4),
         raw_table(cells, friedman, 'gap', 'tab:rq4gap',
                   r'Median generalisation gap (validation $-$ training change of each run, percentage points; '
                   r'negative = generalises better than it trains) of the 15 runs per software, group and evaluation '
@@ -431,7 +473,7 @@ def rq4_tables(a, cells, out, header):
                   groups=RQ4, size=RQ4_SMALL),
         ranking_table(pd.read_csv(a / 'rq4_gap_ranking.csv'), 'tab:rq4gapranking',
                       r'Global ranking of groups by generalisation gap (1 = generalises best per software): medians '
-                      r'of Table~S3 of Online Resource~1 averaged across the 5 budgets. ' + ties, groups=RQ4),
+                      r'of Table~\ref{tab:rq4gap} averaged across the 5 budgets. ' + ties, groups=RQ4),
         pairwise_table(pairwise[pairwise.metric.isin(['improvement', 'gap'])], 'tab:rq4pairwise', 'group', size=RQ4_PAIRS),
         trainval_table(cells, pairwise),
         fallback_table(pd.read_csv(a / 'rq4_llm_fallback.csv')),
@@ -439,7 +481,8 @@ def rq4_tables(a, cells, out, header):
         r'\includegraphics[width=\textwidth]{figures/RQ4_generalisation.pdf}' '\n'
         r'\caption{Median generalisation gap (validation $-$ training change of each run, percentage points) vs.\ '
         r'evaluation budget of UMDA4GI and the four LLM groups, per software, with bootstrap 95\% confidence '
-        r'intervals (Table~S3 of Online Resource~1). The lower the point, the better the patches generalise.}'
+        r'intervals (Table~\ref{tab:rq4gap}). The lower the point, the better the patches generalise. '
+        r'Points are shifted slightly along the x-axis so that the intervals do not overlap.}'
         r'\label{fig:rq4generalisation}' '\n' r'\end{figure}',
     ]
     (out / 'tables_rq4.tex').write_text(header + '\n\n'.join(tables) + '\n')
