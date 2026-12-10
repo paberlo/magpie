@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 message: "If you use this software or the accompanying dataset, please cite the paper below."
-title: "UMDA4GI: Estimation of Distribution and LLM-Guided Search for Genetic Improvement, and Their Generalisation"
+title: "UMDA4GI: Estimation of Distribution and LLM-Guided Search for Genetic Improvement of Software"
 type: software
 version: "2.0"
 authors:
